@@ -91,6 +91,8 @@ export interface FilterPolicy {
   block_gaming: boolean;
   custom_blacklist: string[];
   custom_whitelist: string[];
+  allowed_social_ips?: string[];
+  grounded_ips?: string[];
   schedule_enabled?: boolean;
   schedule_work_start?: string;
   schedule_work_end?: string;

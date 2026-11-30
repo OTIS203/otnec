@@ -143,7 +143,7 @@ func (s *DNSServer) handlePacket(raw []byte, clientAddr net.Addr) {
 		qtypeStr = "AAAA"
 	}
 
-	classification := s.engine.Classify(q.Name)
+	classification := s.engine.Classify(q.Name, clientIP)
 
 	if classification.Category == CategorySocialMedia {
 		atomic.AddUint64(&s.socialQueries, 1)

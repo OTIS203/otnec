@@ -29,14 +29,24 @@ import {
   Coffee,
   Briefcase,
   Sparkles,
+  UserCheck,
+  UserX,
+  UserMinus,
+  ShieldOff,
+  User,
+  Plus,
+  Trash2,
+  Lock,
+  Unlock,
 } from "lucide-react";
-import { DNSQueryLog, FilterPolicy, DNSStats, DNSStatus } from "@/types";
+import { DNSQueryLog, FilterPolicy, DNSStats, DNSStatus, Device } from "@/types";
 import {
   fetchDNSLogs,
   fetchDNSStats,
   fetchFilterPolicy,
   updateFilterPolicy,
   fetchDNSStatus,
+  fetchDevices,
 } from "@/lib/api";
 import { ClientTime } from "@/components/common/ClientTime";
 
@@ -50,6 +60,15 @@ export default function FilteringPage() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [activeSetupTab, setActiveSetupTab] = useState<"router" | "ios" | "android" | "windows">("router");
   const [showSetupGuide, setShowSetupGuide] = useState<boolean>(true);
+  const [networkDevices, setNetworkDevices] = useState<Device[]>([]);
+
+  // Per-Device / User Rights State
+  const [allowedSocialIPs, setAllowedSocialIPs] = useState<string[]>([]);
+  const [groundedIPs, setGroundedIPs] = useState<string[]>([]);
+  const [manualIPInput, setManualIPInput] = useState<string>("");
+  const [manualNameInput, setManualNameInput] = useState<string>("");
+  const [permissionSuccessMsg, setPermissionSuccessMsg] = useState<string | null>(null);
+  const [savingPermission, setSavingPermission] = useState<boolean>(false);
 
   // Schedule Policy States
   const [scheduleEnabled, setScheduleEnabled] = useState<boolean>(false);
@@ -75,22 +94,28 @@ export default function FilteringPage() {
 
   const loadData = async () => {
     setLoading(true);
-    const [logsData, statsData, policyData, statusData] = await Promise.all([
+    const [logsData, statsData, policyData, statusData, devicesData] = await Promise.all([
       fetchDNSLogs(),
       fetchDNSStats(),
       fetchFilterPolicy(),
       fetchDNSStatus(),
+      fetchDevices(),
     ]);
     setLogs(logsData);
     setStats(statsData);
     setPolicy(policyData);
-    if (policyData && !savingSchedule) {
-      setScheduleEnabled(policyData.schedule_enabled ?? false);
-      setWorkStart(policyData.schedule_work_start ?? "08:00");
-      setWorkEnd(policyData.schedule_work_end ?? "17:00");
-      setLunchStart(policyData.schedule_lunch_start ?? "12:00");
-      setLunchEnd(policyData.schedule_lunch_end ?? "13:00");
-      setWeekdaysOnly(policyData.schedule_weekdays_only ?? true);
+    setNetworkDevices(devicesData || []);
+    if (policyData) {
+      setAllowedSocialIPs(policyData.allowed_social_ips || []);
+      setGroundedIPs(policyData.grounded_ips || []);
+      if (!savingSchedule) {
+        setScheduleEnabled(policyData.schedule_enabled ?? false);
+        setWorkStart(policyData.schedule_work_start ?? "08:00");
+        setWorkEnd(policyData.schedule_work_end ?? "17:00");
+        setLunchStart(policyData.schedule_lunch_start ?? "12:00");
+        setLunchEnd(policyData.schedule_lunch_end ?? "13:00");
+        setWeekdaysOnly(policyData.schedule_weekdays_only ?? true);
+      }
     }
     setDnsStatus(statusData);
     setLoading(false);
@@ -162,6 +187,168 @@ export default function FilteringPage() {
     setWorkEnd(wEnd);
     setLunchStart(lStart);
     setLunchEnd(lEnd);
+  };
+
+  // Combine discovered devices, top querying devices, and any IPs already in allowed/grounded lists
+  const allKnownClients = React.useMemo(() => {
+    const map = new Map<string, { ip: string; name: string; type: string; online: boolean }>();
+
+    networkDevices.forEach((d) => {
+      map.set(d.ip_address, {
+        ip: d.ip_address,
+        name: d.custom_name || d.hostname || d.vendor || "Network Device",
+        type: d.device_type || "unknown",
+        online: d.is_online,
+      });
+    });
+
+    (stats?.top_devices || []).forEach((td) => {
+      if (!map.has(td.ip)) {
+        map.set(td.ip, {
+          ip: td.ip,
+          name: td.hostname || "Active Client",
+          type: "unknown",
+          online: true,
+        });
+      }
+    });
+
+    logs.forEach((l) => {
+      if (!map.has(l.client_ip)) {
+        map.set(l.client_ip, {
+          ip: l.client_ip,
+          name: l.client_hostname || "Network Client",
+          type: "unknown",
+          online: true,
+        });
+      }
+    });
+
+    [...allowedSocialIPs, ...groundedIPs].forEach((ip) => {
+      if (!map.has(ip)) {
+        map.set(ip, {
+          ip,
+          name: "Custom Assigned IP",
+          type: "unknown",
+          online: false,
+        });
+      }
+    });
+
+    return Array.from(map.values()).sort((a, b) => a.ip.localeCompare(b.ip));
+  }, [networkDevices, stats, logs, allowedSocialIPs, groundedIPs]);
+
+  const handleToggleAllowSocial = async (ip: string) => {
+    setSavingPermission(true);
+    const isCurrentlyAllowed = allowedSocialIPs.includes(ip);
+    const nextAllowed = isCurrentlyAllowed
+      ? allowedSocialIPs.filter((x) => x !== ip)
+      : [...allowedSocialIPs, ip];
+    const nextGrounded = groundedIPs.filter((x) => x !== ip);
+
+    const updated = await updateFilterPolicy({
+      allowed_social_ips: nextAllowed,
+      grounded_ips: nextGrounded,
+    });
+    if (updated) {
+      setAllowedSocialIPs(updated.allowed_social_ips || []);
+      setGroundedIPs(updated.grounded_ips || []);
+      setPermissionSuccessMsg(
+        isCurrentlyAllowed
+          ? `Revoked VIP Social Media Pass for ${ip}.`
+          : `Granted VIP Social Media Pass to ${ip}.`
+      );
+      setTimeout(() => setPermissionSuccessMsg(null), 4000);
+    }
+    setSavingPermission(false);
+  };
+
+  const handleToggleGroundRights = async (ip: string) => {
+    setSavingPermission(true);
+    const isCurrentlyGrounded = groundedIPs.includes(ip);
+    const nextGrounded = isCurrentlyGrounded
+      ? groundedIPs.filter((x) => x !== ip)
+      : [...groundedIPs, ip];
+    const nextAllowed = allowedSocialIPs.filter((x) => x !== ip);
+
+    const updated = await updateFilterPolicy({
+      allowed_social_ips: nextAllowed,
+      grounded_ips: nextGrounded,
+    });
+    if (updated) {
+      setAllowedSocialIPs(updated.allowed_social_ips || []);
+      setGroundedIPs(updated.grounded_ips || []);
+      setPermissionSuccessMsg(
+        isCurrentlyGrounded
+          ? `Restored standard network rights for ${ip}.`
+          : `Grounded all non-work social/streaming rights for ${ip}.`
+      );
+      setTimeout(() => setPermissionSuccessMsg(null), 4000);
+    }
+    setSavingPermission(false);
+  };
+
+  const handleGroundAllActive = async () => {
+    const allIPs = allKnownClients.map((c) => c.ip).filter((ip) => !allowedSocialIPs.includes(ip));
+    if (allIPs.length === 0) return;
+    setSavingPermission(true);
+    const mergedGrounded = Array.from(new Set([...groundedIPs, ...allIPs]));
+    const updated = await updateFilterPolicy({
+      grounded_ips: mergedGrounded,
+    });
+    if (updated) {
+      setGroundedIPs(updated.grounded_ips || []);
+      setPermissionSuccessMsg(`Grounded all ${allIPs.length} non-VIP devices on the network.`);
+      setTimeout(() => setPermissionSuccessMsg(null), 4000);
+    }
+    setSavingPermission(false);
+  };
+
+  const handleResetAllPermissions = async () => {
+    setSavingPermission(true);
+    const updated = await updateFilterPolicy({
+      allowed_social_ips: [],
+      grounded_ips: [],
+    });
+    if (updated) {
+      setAllowedSocialIPs([]);
+      setGroundedIPs([]);
+      setPermissionSuccessMsg("Reset all devices to standard scheduled policy.");
+      setTimeout(() => setPermissionSuccessMsg(null), 4000);
+    }
+    setSavingPermission(false);
+  };
+
+  const handleAddManualDevicePermission = async (mode: "allow" | "ground") => {
+    const ip = manualIPInput.trim();
+    if (!ip) return;
+    setSavingPermission(true);
+    const nextAllowed =
+      mode === "allow"
+        ? Array.from(new Set([...allowedSocialIPs, ip]))
+        : allowedSocialIPs.filter((x) => x !== ip);
+    const nextGrounded =
+      mode === "ground"
+        ? Array.from(new Set([...groundedIPs, ip]))
+        : groundedIPs.filter((x) => x !== ip);
+
+    const updated = await updateFilterPolicy({
+      allowed_social_ips: nextAllowed,
+      grounded_ips: nextGrounded,
+    });
+    if (updated) {
+      setAllowedSocialIPs(updated.allowed_social_ips || []);
+      setGroundedIPs(updated.grounded_ips || []);
+      setManualIPInput("");
+      setManualNameInput("");
+      setPermissionSuccessMsg(
+        mode === "allow"
+          ? `Added ${ip} with VIP Social Media access.`
+          : `Added ${ip} to Grounded / Restricted list.`
+      );
+      setTimeout(() => setPermissionSuccessMsg(null), 4000);
+    }
+    setSavingPermission(false);
   };
 
   const handleAddCustomBlock = async () => {
@@ -565,6 +752,179 @@ export default function FilteringPage() {
           <div className="text-[11px] text-slate-500 mt-1">
             {policy?.block_social_media ? "Apps fail to connect" : "Employees have access"}
           </div>
+        </div>
+      </div>
+
+      {/* User & Device Permission Control (Admin Social Media & Ground Rights) */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5 shadow-lg">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+          <div className="flex items-center space-x-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center border border-amber-500/30">
+              <UserCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center space-x-2">
+                <h2 className="text-base font-bold text-white tracking-tight">
+                  User & Device Access Rights (Social Media Pass & Grounding)
+                </h2>
+                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                  Admin Control
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Select specific users/devices allowed to use social media on the network, or ground all non-work rights immediately.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleGroundAllActive}
+              disabled={savingPermission || allKnownClients.length === 0}
+              className="flex items-center space-x-1.5 px-3 py-2 text-xs font-semibold bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 rounded-lg border border-rose-500/30 transition disabled:opacity-50"
+            >
+              <ShieldOff className="w-3.5 h-3.5" />
+              <span>Ground All Non-VIP Users</span>
+            </button>
+            <button
+              onClick={handleResetAllPermissions}
+              disabled={savingPermission || (allowedSocialIPs.length === 0 && groundedIPs.length === 0)}
+              className="flex items-center space-x-1.5 px-3 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition disabled:opacity-50"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Reset All</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Manual Add User / IP Bar */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 bg-slate-950/70 p-3.5 rounded-xl border border-slate-800">
+          <div className="flex-1 flex items-center space-x-2 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
+            <Laptop className="w-4 h-4 text-slate-500 shrink-0" />
+            <input
+              type="text"
+              placeholder="Enter User / Device IP (e.g. 192.168.1.154)"
+              value={manualIPInput}
+              onChange={(e) => setManualIPInput(e.target.value)}
+              className="bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none w-full font-mono"
+            />
+          </div>
+          <div className="flex items-center space-x-2">
+            <button
+              onClick={() => handleAddManualDevicePermission("allow")}
+              disabled={savingPermission || !manualIPInput.trim()}
+              className="flex items-center space-x-1.5 px-3.5 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition disabled:opacity-50"
+            >
+              <Unlock className="w-3.5 h-3.5" />
+              <span>Grant Social Access</span>
+            </button>
+            <button
+              onClick={() => handleAddManualDevicePermission("ground")}
+              disabled={savingPermission || !manualIPInput.trim()}
+              className="flex items-center space-x-1.5 px-3.5 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white rounded-lg transition disabled:opacity-50"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Ground Rights</span>
+            </button>
+          </div>
+        </div>
+
+        {permissionSuccessMsg && (
+          <div className="flex items-center space-x-2 px-3.5 py-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-lg text-xs font-semibold text-emerald-300">
+            <CheckCircle className="w-4 h-4 shrink-0" />
+            <span>{permissionSuccessMsg}</span>
+          </div>
+        )}
+
+        {/* Active Network Clients Table */}
+        <div className="overflow-x-auto rounded-xl border border-slate-800">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-950/90 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                <th className="py-3 px-4">User / Device</th>
+                <th className="py-3 px-4">IP Address</th>
+                <th className="py-3 px-4">Current Network Rights</th>
+                <th className="py-3 px-4 text-right">Admin Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70 text-xs">
+              {allKnownClients.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-8 text-center text-slate-500">
+                    No active devices detected yet. Add an IP manually above or wait for devices to query DNS on the network.
+                  </td>
+                </tr>
+              ) : (
+                allKnownClients.map((client) => {
+                  const isVIP = allowedSocialIPs.includes(client.ip);
+                  const isGrounded = groundedIPs.includes(client.ip);
+
+                  return (
+                    <tr key={client.ip} className="hover:bg-slate-800/30 transition">
+                      <td className="py-3 px-4">
+                        <div className="flex items-center space-x-2.5">
+                          <div
+                            className={`w-2 h-2 rounded-full ${
+                              client.online ? "bg-emerald-400" : "bg-slate-600"
+                            }`}
+                          />
+                          <div>
+                            <div className="font-semibold text-white">{client.name}</div>
+                            <div className="text-[11px] text-slate-500 capitalize">{client.type}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-300">{client.ip}</td>
+                      <td className="py-3 px-4">
+                        {isVIP ? (
+                          <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            <UserCheck className="w-3 h-3" />
+                            <span>VIP Social Pass (Allowed)</span>
+                          </span>
+                        ) : isGrounded ? (
+                          <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                            <UserX className="w-3 h-3" />
+                            <span>Grounded (All Rights Blocked)</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-800 text-slate-300 border border-slate-700">
+                            <Clock className="w-3 h-3" />
+                            <span>Standard Schedule</span>
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <div className="inline-flex items-center space-x-2">
+                          <button
+                            onClick={() => handleToggleAllowSocial(client.ip)}
+                            disabled={savingPermission}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition border ${
+                              isVIP
+                                ? "bg-emerald-600 text-white border-emerald-500 hover:bg-emerald-500"
+                                : "bg-slate-800 text-slate-300 border-slate-700 hover:bg-emerald-600/20 hover:text-emerald-300 hover:border-emerald-500/40"
+                            }`}
+                          >
+                            {isVIP ? "Revoke Social Pass" : "Allow Social Media"}
+                          </button>
+                          <button
+                            onClick={() => handleToggleGroundRights(client.ip)}
+                            disabled={savingPermission}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition border ${
+                              isGrounded
+                                ? "bg-rose-600 text-white border-rose-500 hover:bg-rose-500"
+                                : "bg-slate-800 text-slate-300 border-slate-700 hover:bg-rose-600/20 hover:text-rose-300 hover:border-rose-500/40"
+                            }`}
+                          >
+                            {isGrounded ? "Unground User" : "Ground All Rights"}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 

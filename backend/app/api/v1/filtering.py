@@ -91,6 +91,8 @@ def get_filter_policy(db: Session = Depends(get_db)):
         block_gaming=policy.block_gaming,
         custom_blacklist=json.loads(policy.custom_blacklist or "[]"),
         custom_whitelist=json.loads(policy.custom_whitelist or "[]"),
+        allowed_social_ips=json.loads(getattr(policy, "allowed_social_ips", None) or "[]"),
+        grounded_ips=json.loads(getattr(policy, "grounded_ips", None) or "[]"),
         schedule_enabled=policy.schedule_enabled or False,
         schedule_work_start=policy.schedule_work_start or "08:00",
         schedule_work_end=policy.schedule_work_end or "17:00",
@@ -121,6 +123,10 @@ def update_filter_policy(update: FilterPolicyUpdate, db: Session = Depends(get_d
         policy.custom_blacklist = json.dumps(update.custom_blacklist)
     if update.custom_whitelist is not None:
         policy.custom_whitelist = json.dumps(update.custom_whitelist)
+    if update.allowed_social_ips is not None:
+        policy.allowed_social_ips = json.dumps(update.allowed_social_ips)
+    if update.grounded_ips is not None:
+        policy.grounded_ips = json.dumps(update.grounded_ips)
     if update.schedule_enabled is not None:
         policy.schedule_enabled = update.schedule_enabled
     if update.schedule_work_start is not None:
@@ -148,6 +154,8 @@ def update_filter_policy(update: FilterPolicyUpdate, db: Session = Depends(get_d
         block_gaming=policy.block_gaming,
         custom_blacklist=json.loads(policy.custom_blacklist or "[]"),
         custom_whitelist=json.loads(policy.custom_whitelist or "[]"),
+        allowed_social_ips=json.loads(getattr(policy, "allowed_social_ips", None) or "[]"),
+        grounded_ips=json.loads(getattr(policy, "grounded_ips", None) or "[]"),
         schedule_enabled=policy.schedule_enabled or False,
         schedule_work_start=policy.schedule_work_start or "08:00",
         schedule_work_end=policy.schedule_work_end or "17:00",

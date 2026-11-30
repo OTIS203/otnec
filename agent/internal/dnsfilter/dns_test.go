@@ -52,7 +52,7 @@ func TestFilterEngineClassification(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		res := engine.Classify(tc.domain)
+		res := engine.Classify(tc.domain, "192.168.0.50")
 		if res.Category != tc.category {
 			t.Errorf("expected category %s for %s, got %s", tc.category, tc.domain, res.Category)
 		}
@@ -63,7 +63,7 @@ func TestFilterEngineClassification(t *testing.T) {
 
 	// Disable blocking
 	engine.SetBlockSocialMedia(false)
-	res := engine.Classify("instagram.com")
+	res := engine.Classify("instagram.com", "192.168.0.50")
 	if res.IsBlocked {
 		t.Errorf("expected instagram.com to be allowed when blockSocialMedia=false")
 	}

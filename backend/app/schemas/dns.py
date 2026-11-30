@@ -32,6 +32,8 @@ class FilterPolicyBase(BaseModel):
     block_gaming: bool = False
     custom_blacklist: List[str] = []
     custom_whitelist: List[str] = []
+    allowed_social_ips: List[str] = []
+    grounded_ips: List[str] = []
     schedule_enabled: bool = False
     schedule_work_start: str = "08:00"
     schedule_work_end: str = "17:00"
@@ -46,6 +48,8 @@ class FilterPolicyUpdate(BaseModel):
     block_gaming: Optional[bool] = None
     custom_blacklist: Optional[List[str]] = None
     custom_whitelist: Optional[List[str]] = None
+    allowed_social_ips: Optional[List[str]] = None
+    grounded_ips: Optional[List[str]] = None
     schedule_enabled: Optional[bool] = None
     schedule_work_start: Optional[str] = None
     schedule_work_end: Optional[str] = None

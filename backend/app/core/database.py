@@ -68,6 +68,26 @@ def init_db() -> None:
     """Initialize schema tables and seed baseline admin if database is empty."""
     Base.metadata.create_all(bind=engine)
 
+    # Safe column additions if migrating existing database
+    from sqlalchemy import text
+    columns_to_ensure = [
+        ("filter_policies", "allowed_social_ips", "TEXT DEFAULT '[]'"),
+        ("filter_policies", "grounded_ips", "TEXT DEFAULT '[]'"),
+        ("filter_policies", "schedule_enabled", "BOOLEAN DEFAULT 0"),
+        ("filter_policies", "schedule_work_start", "VARCHAR(10) DEFAULT '08:00'"),
+        ("filter_policies", "schedule_work_end", "VARCHAR(10) DEFAULT '17:00'"),
+        ("filter_policies", "schedule_lunch_start", "VARCHAR(10) DEFAULT '12:00'"),
+        ("filter_policies", "schedule_lunch_end", "VARCHAR(10) DEFAULT '13:00'"),
+        ("filter_policies", "schedule_weekdays_only", "BOOLEAN DEFAULT 1"),
+        ("networks", "enrollment_token", "VARCHAR(64) DEFAULT 'otnet_live_948a2bc7190d'"),
+    ]
+    for tbl, col, col_def in columns_to_ensure:
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN {col} {col_def}"))
+        except Exception:
+            pass
+
     try:
         from app.models.entities import Tenant, User, Network, FilterPolicy
         from app.core.security import get_password_hash

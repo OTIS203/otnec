@@ -117,6 +117,8 @@ func main() {
 				BlockGaming      bool     `json:"block_gaming"`
 				CustomBlacklist  []string `json:"custom_blacklist"`
 				CustomWhitelist  []string `json:"custom_whitelist"`
+				AllowedSocialIPs []string `json:"allowed_social_ips"`
+				GroundedIPs      []string `json:"grounded_ips"`
 			}
 
 			for {
@@ -132,6 +134,8 @@ func main() {
 							engine.SetBlockStreaming(pol.BlockStreaming)
 							engine.SetCustomBlacklist(pol.CustomBlacklist)
 							engine.SetCustomWhitelist(pol.CustomWhitelist)
+							engine.SetAllowedSocialIPs(pol.AllowedSocialIPs)
+							engine.SetGroundedIPs(pol.GroundedIPs)
 						}
 						resp.Body.Close()
 					}

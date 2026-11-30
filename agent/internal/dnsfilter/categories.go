@@ -30,6 +30,8 @@ type FilterEngine struct {
 	blockGaming       bool
 	customBlacklist   map[string]bool
 	customWhitelist   map[string]bool
+	allowedSocialIPs  map[string]bool
+	groundedIPs       map[string]bool
 }
 
 // NewFilterEngine returns a filter engine with default policy options.
@@ -40,6 +42,34 @@ func NewFilterEngine(blockSocialMedia bool) *FilterEngine {
 		blockGaming:      false,
 		customBlacklist:  make(map[string]bool),
 		customWhitelist:  make(map[string]bool),
+		allowedSocialIPs: make(map[string]bool),
+		groundedIPs:      make(map[string]bool),
+	}
+}
+
+// SetAllowedSocialIPs updates client IPs that are granted social media access.
+func (fe *FilterEngine) SetAllowedSocialIPs(ips []string) {
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
+	fe.allowedSocialIPs = make(map[string]bool, len(ips))
+	for _, ip := range ips {
+		clean := strings.TrimSpace(ip)
+		if clean != "" {
+			fe.allowedSocialIPs[clean] = true
+		}
+	}
+}
+
+// SetGroundedIPs updates client IPs that have all rights grounded / quarantined.
+func (fe *FilterEngine) SetGroundedIPs(ips []string) {
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
+	fe.groundedIPs = make(map[string]bool, len(ips))
+	for _, ip := range ips {
+		clean := strings.TrimSpace(ip)
+		if clean != "" {
+			fe.groundedIPs[clean] = true
+		}
 	}
 }
 
@@ -179,15 +209,19 @@ func (fe *FilterEngine) AddCustomWhitelist(domain string) {
 	fe.customWhitelist[strings.ToLower(strings.Trim(domain, "."))] = true
 }
 
-// Classify inspects a domain name and evaluates whether it should be sinkholed.
-func (fe *FilterEngine) Classify(domain string) MatchResult {
+// Classify inspects a domain name and client IP, evaluating whether it should be sinkholed.
+func (fe *FilterEngine) Classify(domain string, clientIP string) MatchResult {
 	fe.mu.RLock()
 	defer fe.mu.RUnlock()
 
 	clean := strings.ToLower(strings.Trim(domain, "."))
+	cleanIP := strings.TrimSpace(clientIP)
 
-	// 1. Whitelist override
-	if fe.customWhitelist[clean] {
+	isGrounded := fe.groundedIPs[cleanIP]
+	isAllowedSocial := fe.allowedSocialIPs[cleanIP]
+
+	// 1. Whitelist override (if domain is globally whitelisted and not strictly grounded)
+	if fe.customWhitelist[clean] && !isGrounded {
 		return MatchResult{
 			Category:    CategoryGeneral,
 			ServiceName: "Whitelisted",
@@ -204,8 +238,7 @@ func (fe *FilterEngine) Classify(domain string) MatchResult {
 		}
 	}
 
-	// 2b. Apple iCloud Private Relay bypass protection (per official Apple enterprise spec:
-	// returning 0.0.0.0 for mask.icloud.com signals iOS to disable Private Relay on this Wi-Fi)
+	// 2b. Apple iCloud Private Relay bypass protection
 	if clean == "mask.icloud.com" || clean == "mask-h2.icloud.com" ||
 		strings.HasSuffix(clean, ".mask.icloud.com") || strings.HasSuffix(clean, ".mask-h2.icloud.com") {
 		return MatchResult{
@@ -215,9 +248,39 @@ func (fe *FilterEngine) Classify(domain string) MatchResult {
 		}
 	}
 
+	// 2c. If user/device is Grounded on the network: ALL social media & streaming are strictly blocked!
+	if isGrounded {
+		for _, entry := range socialMediaDomains {
+			if clean == entry.pattern || strings.HasSuffix(clean, "."+entry.pattern) {
+				return MatchResult{
+					Category:    CategorySocialMedia,
+					ServiceName: entry.service + " [Grounded Client]",
+					IsBlocked:   true,
+				}
+			}
+		}
+		for _, entry := range streamingDomains {
+			if clean == entry.pattern || strings.HasSuffix(clean, "."+entry.pattern) {
+				return MatchResult{
+					Category:    CategoryStreaming,
+					ServiceName: entry.service + " [Grounded Client]",
+					IsBlocked:   true,
+				}
+			}
+		}
+	}
+
 	// 3. Social Media checks
 	for _, entry := range socialMediaDomains {
 		if clean == entry.pattern || strings.HasSuffix(clean, "."+entry.pattern) {
+			// If admin explicitly selected this user to use social media, allow it!
+			if isAllowedSocial {
+				return MatchResult{
+					Category:    CategorySocialMedia,
+					ServiceName: entry.service + " [VIP Social Pass]",
+					IsBlocked:   false,
+				}
+			}
 			return MatchResult{
 				Category:    CategorySocialMedia,
 				ServiceName: entry.service,
